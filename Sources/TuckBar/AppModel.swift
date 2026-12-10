@@ -6,8 +6,8 @@ import SwiftUI
 /// Central coordinator for TuckBar. Tucks the menu bar on displays you tag by covering
 /// it with a per-display overlay (opaque = hidden, semi-transparent = dimmed), while
 /// leaving other monitors' menu bars untouched. When the tagged display is the *only*
-/// one connected, it falls back to the native global auto-hide (so you still get
-/// hover-reveal and aren't left with no accessible menu bar).
+/// one connected, it falls back to the native global auto-hide, unless "Cover a single
+/// display" keeps the overlay there too.
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
@@ -58,6 +58,11 @@ final class AppModel: ObservableObject {
     @Published var useFullScreen: Bool {
         didSet { guard ready else { return }; defaults.set(useFullScreen, forKey: Keys.useFullScreen); evaluate() }
     }
+    /// Keep the overlay even when the tagged display is the only one connected, instead of
+    /// falling back to native auto-hide. Trade-off: windows stop below the real bar.
+    @Published var coverSingleDisplay: Bool {
+        didSet { guard ready else { return }; defaults.set(coverSingleDisplay, forKey: Keys.coverSingleDisplay); evaluate() }
+    }
     @Published var hideDockWhenProtected: Bool {
         didSet { guard ready else { return }; defaults.set(hideDockWhenProtected, forKey: Keys.hideDock); evaluate() }
     }
@@ -101,6 +106,7 @@ final class AppModel: ObservableObject {
         static let coverWallpaper = "coverUsesWallpaper"
         static let hideDock = "protectDock"
         static let useFullScreen = "useFullScreenWhenTucked"
+        static let coverSingleDisplay = "coverSingleDisplay"
         static let snoozeDuration = "snoozeDurationMinutes"
         static let displayNames = "displayNames"
         static let firstUse = "firstUseDate"
@@ -120,6 +126,7 @@ final class AppModel: ObservableObject {
         coverUsesWallpaper = defaults.object(forKey: Keys.coverWallpaper) as? Bool ?? true
         hideDockWhenProtected = defaults.object(forKey: Keys.hideDock) as? Bool ?? false
         useFullScreen = defaults.object(forKey: Keys.useFullScreen) as? Bool ?? false
+        coverSingleDisplay = defaults.object(forKey: Keys.coverSingleDisplay) as? Bool ?? false
         snoozeDurationMinutes = defaults.object(forKey: Keys.snoozeDuration) as? Int ?? 10
         displayNames = defaults.dictionary(forKey: Keys.displayNames) as? [String: String] ?? [:]
         launchAtLogin = LoginItemManager.isEnabled
@@ -232,11 +239,20 @@ final class AppModel: ObservableObject {
     var tuckMode: TuckMode {
         TuckPlanner.mode(enabled: isEnabled, snoozing: isSnoozing,
                          taggedDisplaysPresent: protectedDisplaysPresent.count,
-                         displayCount: displays.count, useFullScreen: useFullScreen)
+                         displayCount: displays.count, useFullScreen: useFullScreen,
+                         coverSingleDisplay: coverSingleDisplay)
     }
     /// True when protecting with macOS's native auto-hide instead of an overlay: the tagged
-    /// display is the only one connected, or the user chose "Use the full screen".
+    /// display is the only one connected and "Cover a single display" is off, or the user
+    /// chose "Use the full screen".
     var usingAutohideFallback: Bool { isProtecting && tuckMode == .nativeAutohide }
+    /// Which of those it is, for the note under the slider. `nil` when not using native auto-hide.
+    var autohideReason: AutohideReason? {
+        guard isProtecting else { return nil }
+        return TuckPlanner.autohideReason(mode: tuckMode, displayCount: displays.count,
+                                          useFullScreen: useFullScreen,
+                                          coverSingleDisplay: coverSingleDisplay)
+    }
 
     private func evaluate() {
         guard ready else { return }
@@ -257,13 +273,13 @@ final class AppModel: ObservableObject {
         }
 
         if mode == .nativeAutohide {
-            // Single display, or "Use the full screen": native auto-hide, so windows can use
-            // the strip (global: no per-display switch exists).
+            // Single display without "Cover a single display", or "Use the full screen": native
+            // auto-hide, so windows can use the strip (global: no per-display switch exists).
             stopRevealTracking()
             cover.removeAll()
             setGlobalAutohide(true)
         } else {
-            // Multiple displays → cover the protected one(s), keep the others' bars.
+            // Cover the protected one(s). Any other display keeps its bar.
             setGlobalAutohide(false)
             cover.update(displayIDs: Set(present.map(\.displayID)), opacity: coverOpacity, usesWallpaper: coverUsesWallpaper)
             updateRevealTracking()
