@@ -4,6 +4,9 @@ import SwiftUI
 struct MenuContent: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.requestReview) private var requestReview
+    /// The "Cover a single display" row has shown in this opening of the menu. It then stays
+    /// until the menu closes, so turning the option off cannot pull the row from under the pointer.
+    @State private var coverSingleRowPinned = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -19,6 +22,7 @@ struct MenuContent: View {
         .frame(width: 340)
         .onAppear {
             model.refreshAll(); model.recheckPermission()
+            coverSingleRowPinned = rowBelongs
             // Opening the menu is the one moment the user is looking at TuckBar, so that is
             // when to ask. A beat later, so the prompt doesn't land on the menu's open.
             if model.reviewDue {
@@ -149,7 +153,7 @@ struct MenuContent: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Allow TuckBar to control System Events")
                 .font(.caption2.weight(.semibold)).foregroundStyle(.orange)
-            Text("Automation is off, so tucking on a single display and hiding the Dock can't apply. Enable TuckBar under Automation → System Events.")
+            Text("Automation is off, so native auto-hide and hiding the Dock can't apply. Enable TuckBar under Automation → System Events.")
                 .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Open Automation settings…") { model.openAutomationSettings() }
@@ -210,15 +214,38 @@ struct MenuContent: View {
                 .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            if model.usingAutohideFallback {
-                Text(model.useFullScreen && model.displays.count > 1
-                     ? "Using native auto-hide so windows can use the space. The slider applies when “Use the full screen” is off."
-                     : "Only one display connected, so it uses native auto-hide. The slider applies with 2+ displays.")
+            if let reason = model.autohideReason {
+                Text(autohideNote(reason))
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
+
+            // Only where it can matter: opened with several displays and the option off, the menu
+            // is as it was. Above "Use the full screen": turning this on removes the note above and
+            // the rows move up about 36 pt. Below it, that left the pointer on "Also hide the Dock".
+            if showsCoverSingleRow {
+                Toggle(isOn: $model.coverSingleDisplay) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Cover a single display").font(.callout)
+                        // Two lines and the full width in both states, so switching "Use the full
+                        // screen" keeps this row's height (to a point) and its switch in place.
+                        Text(model.useFullScreen
+                             ? "No effect while “Use the full screen” is on."
+                             : "With one display, use the cover instead of native auto-hide. Windows stop below the bar.")
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .lineLimit(2, reservesSpace: true)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch).controlSize(.small)
+                // Also when the row only turns up while the menu is open (a display went away).
+                // Not when it is merely left over from the last opening: the menu's view and
+                // its state are kept while it is closed, and this runs after the reset above.
+                .onAppear { if rowBelongs { coverSingleRowPinned = true } }
+            }
 
             Toggle(isOn: $model.useFullScreen) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -248,6 +275,25 @@ struct MenuContent: View {
         if model.coverOpacity >= 0.999 { return "Hidden (black)" }
         if model.coverOpacity <= 0.001 { return "Off" }
         return "Dimmed"
+    }
+
+    /// One display connected, or the option already on (so it can be turned off again).
+    private var rowBelongs: Bool { model.displays.count <= 1 || model.coverSingleDisplay }
+
+    /// That, or the row has already shown in this opening of the menu.
+    private var showsCoverSingleRow: Bool { coverSingleRowPinned || rowBelongs }
+
+    /// Why the slider is not in charge right now, and which switches would change that.
+    private func autohideNote(_ reason: AutohideReason) -> String {
+        switch reason {
+        case .singleDisplay:
+            return "Only one display connected, so it uses native auto-hide. Turn on “Cover a single display” to use the slider."
+        case .fullScreen:
+            return "Using native auto-hide so windows can use the space. The slider applies when “Use the full screen” is off."
+        case .singleDisplayAndFullScreen:
+            // Two lines like the other two, so switching between them moves nothing below.
+            return "Using native auto-hide. To use the slider, turn on “Cover a single display” and turn off “Use the full screen”."
+        }
     }
 
     // MARK: - Displays
