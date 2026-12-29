@@ -4,7 +4,7 @@
 
 # TuckBar
 
-hide the macos menu bar on the displays you pick. it tucks the bar away so it stops burning into your oled, and brings it back the second you reach for it.
+hide the macos menu bar on the displays you pick. it tucks the bar away so it isn't sitting on your oled all day, and brings it back the second you reach for it.
 
 it's auto-hide the dock, but for the menu bar, and per-monitor. macos won't do that on its own. that's the whole reason this exists.
 
